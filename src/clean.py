@@ -44,7 +44,7 @@ for f in sorted(RAW.glob("*.csv")):
     n_bad += before - len(df)
 
     # 5. horodatage, origine et types compacts
-    df["Timestamp"] = pd.to_datetime(df["Timestamp"], format="mixed", errors="coerce")
+    df["Timestamp"] = pd.to_datetime(df["Timestamp"], format="mixed", dayfirst=True, errors="coerce")
     df["source_file"] = f.name
     df["row_in_file"] = df.index.astype("int32")
     float_cols = [c for c in num_cols if c not in INT_COLS]
@@ -72,3 +72,4 @@ print(data["Label"].value_counts().to_string())
 path = OUT / "cicids2017_clean.parquet"
 data.to_parquet(path, index=False)
 print(f"\nFichier écrit : {path} ({path.stat().st_size / 1e6:.0f} Mo)")
+
