@@ -5,9 +5,9 @@ TRAIN_END, VAL_START, VAL_END, TEST_START = 0.60, 0.62, 0.80, 0.82
 
 
 def assign_split(df):
-    """Blocs contigus par fichier : train 0-60 %, val 62-80 %, test 82-100 %.
-    Les zones de 2 % entre les blocs sont écartées pour éviter les flux voisins."""
-    g = df.groupby("source_file", observed=True)["row_in_file"]
+    """Blocs contigus par fichier ET par classe : train 0-60 %, val 62-80 %, test 82-100 %.
+    Chaque classe est presente dans chaque bloc ; les zones de 2 % entre blocs sont ecartees."""
+    g = df.groupby(["source_file", "Label"], observed=True)["row_in_file"]
     pos = (g.rank(method="first") - 1) / g.transform("count")
     split = np.select(
         [pos < TRAIN_END, (pos >= VAL_START) & (pos < VAL_END), pos >= TEST_START],
