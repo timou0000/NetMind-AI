@@ -9,6 +9,7 @@ from pathlib import Path
 from mininet.log import setLogLevel
 
 from topo import build
+from offload import disable_offload
 
 DURATION = int(sys.argv[1]) if len(sys.argv) > 1 else 60
 OUT = Path("data/lab/normal_telemetry.csv")
@@ -38,6 +39,7 @@ if __name__ == "__main__":
     OUT.parent.mkdir(parents=True, exist_ok=True)
     net = build()
     net.start()
+    disable_offload(net)
     srv = net.get("srv20")
     srv.cmd("mkdir -p /tmp/www && echo netmind > /tmp/www/index.html")
     srv.cmd("cd /tmp/www && python3 -m http.server 8000 >/dev/null 2>&1 &")

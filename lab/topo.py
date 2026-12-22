@@ -10,6 +10,7 @@ import sys
 from functools import partial
 
 from mininet.cli import CLI
+from offload import disable_offload
 from mininet.log import setLogLevel
 from mininet.net import Mininet
 from mininet.node import Node, OVSBridge
@@ -51,6 +52,7 @@ if __name__ == "__main__":
     setLogLevel("info")
     net = build()
     net.start()
+    disable_offload(net)
     print("\n=== Test de connectivite (pingall) ===")
     net.pingAll()
     if len(sys.argv) > 1 and sys.argv[1] == "cli":
