@@ -53,12 +53,15 @@ q_http = train["http_ms"].quantile(0.999)
 print(f"Seuils statiques calibres sur le normal : RTT > {q_rtt:.2f} ms ou HTTP > {q_http:.2f} ms")
 
 iso = IsolationForest(n_estimators=200, random_state=42).fit(train[FEATURES])
-thr = np.quantile(-iso.score_samples(train[FEATURES]), 0.99)
+scores_train = -iso.score_samples(train[FEATURES])
+thr99 = np.quantile(scores_train, 0.99)
+thr999 = np.quantile(scores_train, 0.999)
 
 alerts = {
     "Seuils statiques (normal q99.9)": ((test["rtt"] > q_rtt) | (test["http_ms"] > q_http)).to_numpy(),
     "Regle disponibilite (echec)": ((test["ping_fail"] > 0) | (test["http_fail"] > 0)).to_numpy(),
-    "Isolation Forest": (-iso.score_samples(test[FEATURES]) > thr),
+    "Isolation Forest (q99)": (-iso.score_samples(test[FEATURES]) > thr99),
+    "Isolation Forest (q99.9)": (-iso.score_samples(test[FEATURES]) > thr999),
 }
 
 print("\n=== Resultats globaux (9 executions, fenetres d'une seconde) ===")
