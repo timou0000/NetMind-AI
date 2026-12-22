@@ -39,3 +39,24 @@ Ablation: removing the destination port lowers F1 by about 0.6 points (0.985 to 
 
 ### Reproduce
 
+
+## Results (lab, fault detection)
+
+Emulated enterprise network (Mininet, 3 segments, Linux router). Faults injected for 20 s inside a 60 s run, 3 runs per scenario, 1-second windows. Detectors are calibrated on 5 minutes of normal traffic only.
+
+| Method | Precision | Recall | F1 | False alarms |
+|---|---|---|---|---|
+| Static thresholds (normal-traffic q99.9) | 0.996 | 0.881 | 0.935 | 1 (0.15 %) |
+| Availability rule (any ping/HTTP failure) | 1.000 | 0.748 | 0.856 | 0 |
+| Isolation Forest (q99) | 0.947 | 0.892 | 0.919 | 14 (2.1 %) |
+| Isolation Forest (q99.9) | 1.000 | 0.259 | 0.411 | 0 |
+
+Recall by scenario: link failure (S3) and service stopped (S4) are detected by every method except Isolation Forest q99.9 on S4. Congestion (S2) is the only discriminating case: 0.66 for static thresholds, 0.69 for Isolation Forest (q99), 0.30 for the availability rule.
+
+### Findings and limitations
+- On these faults, thresholds calibrated on normal traffic do as well as Isolation Forest with fewer false alarms. No benefit of the ML detector is shown here.
+- Isolation Forest results depend strongly on the threshold. A possible cause (not verified): it does not extrapolate beyond the range seen in training.
+- Only 3 runs on one topology, with non-independent windows: differences of a few points are not significant.
+- Congestion is emulated with iptables rate limiting (the WSL2 kernel has no netem/tbf): it produces packet loss but no queueing delay.
+- Open vSwitch runs in userspace; latencies and throughput are not representative of real hardware.
+- Failed probes are encoded as 1000 ms, a modelling choice.
