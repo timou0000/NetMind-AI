@@ -3,15 +3,19 @@
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import IsolationForest
-from sklearn.metrics import f1_score, precision_score, recall_score
 
 LAB = Path("data/lab")
-FEATURES = ["rtt", "ping_fail", "http_fail"]
-RTT_FILL = 1000.0  # ping perdu sur toute la fenetre = delai de 1000 ms
+HOSTS = ["h10a", "adm30"]
+RUNS = ["r1", "r2", "r3"]
+SCENARIOS = ["S2", "S3", "S4"]
+FILL_MS = 1000.0       # sonde perdue = delai d'attente de 1 s
+FEATURES = ["rtt", "http_ms"]
+FAULT_END = 40         # la panne dure de 20 s a 40 s
+GRACE = 3              # secondes ignorees apres la fin de la panne
 
 
 def windows(df):
-    df = df.copy()
+    df = df[df["host"].isin(HOSTS)].copy()
     if "elapsed_s" in df:
         df["t"] = np.floor(df["elapsed_s"]).astype(int)
     else:
@@ -20,57 +24,74 @@ def windows(df):
         df["fault"] = False
     df["ping_fail"] = (~df["ping_ok"]).astype(float)
     df["http_fail"] = (~df["http_ok"]).astype(float)
-    g = (df.groupby(["host", "t"])
-           .agg(rtt=("rtt_ms", "mean"), ping_fail=("ping_fail", "mean"),
-                http_fail=("http_fail", "mean"), fault=("fault", "max"))
-           .reset_index())
-    g["rtt"] = g["rtt"].fillna(RTT_FILL)
-    return g
+    df["rtt_ms"] = df["rtt_ms"].fillna(FILL_MS)
+    df["http_ms"] = df["http_ms"].fillna(FILL_MS)
+    return (df.groupby(["host", "t"])
+              .agg(rtt=("rtt_ms", "mean"), http_ms=("http_ms", "mean"),
+                   ping_fail=("ping_fail", "mean"), http_fail=("http_fail", "mean"),
+                   fault=("fault", "max"))
+              .reset_index())
 
 
 train = windows(pd.read_csv(LAB / "normal_telemetry.csv"))
-tests = []
-for s in ["S2", "S3", "S4"]:
-    w = windows(pd.read_csv(LAB / f"{s}_telemetry.csv"))
-    w["scenario"] = s
-    tests.append(w)
-test = pd.concat(tests, ignore_index=True)
-y = test["fault"].astype(bool)
-print(f"Entrainement : {len(train)} fenetres normales | Test : {len(test)} fenetres")
+parts = []
+for s in SCENARIOS:
+    for r in RUNS:
+        w = windows(pd.read_csv(LAB / f"{s}_{r}_telemetry.csv"))
+        w["scenario"], w["run"] = s, r
+        parts.append(w)
+test = pd.concat(parts, ignore_index=True)
+test["fault"] = test["fault"].astype(bool)
+grace = (~test["fault"]) & (test["t"] >= FAULT_END) & (test["t"] < FAULT_END + GRACE)
+test = test[~grace].reset_index(drop=True)
+y = test["fault"].to_numpy()
+print(f"Entrainement : {len(train)} fenetres normales | Test : {len(test)} fenetres "
+      f"({int(y.sum())} en panne, {int((~y).sum())} normales)")
 
-alerts = {}
-alerts["Seuils fixes"] = ((test["rtt"] > 5) | (test["ping_fail"] > 0) | (test["http_fail"] > 0)).to_numpy()
+q_rtt = train["rtt"].quantile(0.999)
+q_http = train["http_ms"].quantile(0.999)
+print(f"Seuils statiques calibres sur le normal : RTT > {q_rtt:.2f} ms ou HTTP > {q_http:.2f} ms")
 
-model = IsolationForest(n_estimators=200, random_state=42).fit(train[FEATURES])
-thr = np.quantile(-model.score_samples(train[FEATURES]), 0.99)
-alerts["Isolation Forest"] = (-model.score_samples(test[FEATURES]) > thr)
+iso = IsolationForest(n_estimators=200, random_state=42).fit(train[FEATURES])
+thr = np.quantile(-iso.score_samples(train[FEATURES]), 0.99)
 
-print("\n=== Resultats globaux (fenetres d'une seconde) ===")
+alerts = {
+    "Seuils statiques (normal q99.9)": ((test["rtt"] > q_rtt) | (test["http_ms"] > q_http)).to_numpy(),
+    "Regle disponibilite (echec)": ((test["ping_fail"] > 0) | (test["http_fail"] > 0)).to_numpy(),
+    "Isolation Forest": (-iso.score_samples(test[FEATURES]) > thr),
+}
+
+print("\n=== Resultats globaux (9 executions, fenetres d'une seconde) ===")
 rows = []
 for name, a in alerts.items():
-    fp = int((a & ~y).sum())
-    rows.append({"methode": name,
-                 "precision": precision_score(y, a, zero_division=0),
-                 "rappel": recall_score(y, a, zero_division=0),
-                 "F1": f1_score(y, a, zero_division=0),
-                 "fausses_alertes": fp / int((~y).sum()),
-                 "nb_fausses_alertes": fp})
+    tp, fp, fn = int((a & y).sum()), int((a & ~y).sum()), int((~a & y).sum())
+    prec = tp / (tp + fp) if tp + fp else 0.0
+    rec = tp / (tp + fn)
+    f1 = 2 * prec * rec / (prec + rec) if prec + rec else 0.0
+    rows.append({"methode": name, "precision": prec, "rappel": rec, "F1": f1,
+                 "fausses_alertes": fp / int((~y).sum()), "nb_fa": fp})
 print(pd.DataFrame(rows).round(4).to_string(index=False))
 
-print("\n=== Delai de detection (secondes apres le debut de la panne) ===")
-for name, a in alerts.items():
-    parts = []
-    for s in ["S2", "S3", "S4"]:
-        m = (test["scenario"] == s).to_numpy()
-        t0 = test.loc[m & y.to_numpy(), "t"].min()
-        hit = test.loc[m & y.to_numpy() & a, "t"]
-        parts.append(f"{s}: {int(hit.min() - t0)} s" if len(hit) else f"{s}: non detecte")
-    print(f"{name}: " + " | ".join(parts))
-
-print("\n=== Rappel par scenario ===")
+print("\n=== Rappel par scenario (moyenne +/- ecart-type sur 3 executions) ===")
 for name, a in alerts.items():
     out = []
-    for s in ["S2", "S3", "S4"]:
-        m = ((test["scenario"] == s) & y).to_numpy()
-        out.append(f"{s}: {a[m].mean():.3f}")
+    for s in SCENARIOS:
+        vals = []
+        for r in RUNS:
+            m = ((test["scenario"] == s) & (test["run"] == r) & y).to_numpy()
+            vals.append(a[m].mean())
+        out.append(f"{s}: {np.mean(vals):.3f} +/- {np.std(vals):.3f}")
+    print(f"{name}: " + " | ".join(out))
+
+print("\n=== Delai de detection (s apres le debut de la panne, par execution) ===")
+for name, a in alerts.items():
+    out = []
+    for s in SCENARIOS:
+        ds = []
+        for r in RUNS:
+            m = ((test["scenario"] == s) & (test["run"] == r)).to_numpy()
+            t0 = test.loc[m & y, "t"].min()
+            hit = test.loc[m & y & a, "t"]
+            ds.append(str(int(hit.min() - t0)) if len(hit) else "ND")
+        out.append(f"{s}: " + "/".join(ds))
     print(f"{name}: " + " | ".join(out))

@@ -53,7 +53,8 @@ def make_faults(net):
 if __name__ == "__main__":
     scenario = sys.argv[1] if len(sys.argv) > 1 else "S3"
     setLogLevel("warning")
-    out_path = Path(f"data/lab/{scenario}_telemetry.csv")
+    run = sys.argv[2] if len(sys.argv) > 2 else "r1"
+    out_path = Path(f"data/lab/{scenario}_{run}_telemetry.csv")
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     net = build()
