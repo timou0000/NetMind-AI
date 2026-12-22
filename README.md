@@ -1,4 +1,23 @@
-﻿
+﻿# NetMind AI
+
+Secure AI-driven network intelligence and self-remediation platform. An independent engineering project.
+
+## Research question
+Can an AI platform monitor, secure, predict and optimize an enterprise network with minimal human intervention, while remaining safe and auditable?
+
+## Scope and data transparency
+- No connection to any real company or production network.
+- Data sources: public research datasets (CIC-IDS2017), telemetry from an emulated network (Mininet), and clearly labelled synthetic scenarios.
+- Any published result comes from an experiment that was actually run.
+- All simulated attacks and faults stay inside an isolated lab.
+
+## Design principle
+The AI proposes, the security policy checks, a human approves, and the executor applies with least privilege.
+
+## Documentation
+Specification v1.0: `docs/NetMind-AI_cahier-des-charges.pdf`.
+Dataset provenance: `docs/datasheets/CIC-IDS2017.md`.
+
 ## Results (week 1)
 
 Binary detection (benign vs attack) on CIC-IDS2017. Blocks are contiguous in time, split per capture file and per class, with 2 % buffer zones between train / validation / test. Test block: 509,006 flows.
@@ -19,3 +38,4 @@ Ablation: removing the destination port lowers F1 by about 0.6 points (0.985 to 
 - The test block was consulted during development. Validation is the selection block.
 
 ### Reproduce
+

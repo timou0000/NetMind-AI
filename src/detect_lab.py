@@ -25,7 +25,7 @@ def windows(df):
     df["ping_fail"] = (~df["ping_ok"]).astype(float)
     df["http_fail"] = (~df["http_ok"]).astype(float)
     df["rtt_ms"] = df["rtt_ms"].fillna(FILL_MS)
-    df["http_ms"] = df["http_ms"].fillna(FILL_MS)
+    df["http_ms"] = df["http_ms"].where(df["http_ok"], FILL_MS).fillna(FILL_MS)
     return (df.groupby(["host", "t"])
               .agg(rtt=("rtt_ms", "mean"), http_ms=("http_ms", "mean"),
                    ping_fail=("ping_fail", "mean"), http_fail=("http_fail", "mean"),
@@ -95,3 +95,4 @@ for name, a in alerts.items():
             ds.append(str(int(hit.min() - t0)) if len(hit) else "ND")
         out.append(f"{s}: " + "/".join(ds))
     print(f"{name}: " + " | ".join(out))
+
