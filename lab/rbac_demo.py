@@ -17,11 +17,11 @@ def check(name, cond):
 
 
 audit_path = Path("data/lab/rbac_audit.log")
-for f in (audit_path, audit_path.with_suffix(".anchor"), Path("data/lab/users.json")):
+for f in (audit_path, audit_path.with_suffix(".anchor"), Path("data/lab/users_rbac_test.json")):
     if f.exists():
         f.unlink()
 audit = AuditLog(audit_path)
-auth = Auth("data/lab/users.json", audit)
+auth = Auth("data/lab/users_rbac_test.json", audit)
 
 check("TOTP : vecteur officiel RFC 6238 (t=59, 8 chiffres)",
       totp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", t=59, digits=8) == "94287082")

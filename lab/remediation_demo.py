@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""NetMind AI - boucle de remediation securisee (laboratoire).
+"""NetMind AI - boucle de remediation securisee (laboratoire), version avec authentification.
 
-L'IA propose -> la politique controle -> un humain approuve -> l'executeur
-(dry-run, application, verification) -> rollback si la verification echoue.
-Chaque etape est inscrite dans un journal d'audit chaine par hachage.
+L'IA propose -> la politique controle -> le RBAC verifie le role -> un administrateur
+authentifie (mot de passe + MFA) approuve -> l'executeur (dry-run, application,
+verification) -> rollback si la verification echoue. Tout est inscrit dans un journal
+d'audit signe.
 
-Usage : sudo python3 lab/remediation_demo.py [--auto]
+Usage :
+    sudo python3 lab/remediation_demo.py --auto   (comptes de test automatiques)
+    sudo python3 lab/remediation_demo.py          (connexion admin avec MFA)
 """
-
+import getpass
 import json
 import sys
 import time
@@ -15,12 +18,14 @@ from pathlib import Path
 
 from mininet.log import setLogLevel
 
+from auth import Auth, totp
 from offload import disable_offload
 from scenarios import HTTP_START, http_once, ping_once
 from security import AuditLog
 from topo import build
 
 AUDIT = Path("data/lab/audit.log")
+TEST_USERS = Path("data/lab/users_remediation_test.json")
 KILL_SWITCH = Path("data/lab/KILL_SWITCH")
 AUTO = "--auto" in sys.argv
 MAX_ACTIONS, WINDOW_S = 3, 60
@@ -98,7 +103,7 @@ def diagnose(pf, hf):
     return "healthy"
 
 
-def remediate(h, ex, policy, audit, label, approver, action=None):
+def remediate(h, ex, policy, audit, auth, label, session, action=None):
     pf, hf = probe(h)
     cause = diagnose(pf, hf)
     audit.log("ai-engine", "diagnosis", {"case": label, "ping_fail": pf, "http_fail": hf, "cause": cause})
@@ -111,11 +116,13 @@ def remediate(h, ex, policy, audit, label, approver, action=None):
     audit.log("policy-engine", "policy_ok" if ok else "policy_refused", {"action": action, "reason": why})
     if not ok:
         return "refused (" + why + ")"
+    if not auth.authorize(session, "approve"):
+        return "denied (role lacks approve permission)"
     if AUTO:
         approved = True
     else:
         approved = input(f"  [{label}] Approve '{action}' for cause '{cause}'? [y/N] ").strip().lower() == "y"
-    audit.log(approver, "approval" if approved else "refusal", proposal)
+    audit.log(session["user"], "approval" if approved else "refusal", proposal)
     if not approved:
         return "not_approved"
     node, cmd = COMMANDS[action]
@@ -137,9 +144,31 @@ def remediate(h, ex, policy, audit, label, approver, action=None):
 
 if __name__ == "__main__":
     setLogLevel("warning")
-    approver = "test-approver (automatic)" if AUTO else (input("Approver name: ").strip() or "unknown")
-    if AUDIT.exists():
-        AUDIT.unlink()
+    for f in (AUDIT, AUDIT.with_suffix(".anchor"), TEST_USERS):
+        if f.exists():
+            f.unlink()
+    audit = AuditLog(AUDIT)
+    auth = Auth(TEST_USERS, audit)
+    op_secret = auth.create("test-operator", "operator", "Op!test-2026")
+    op_session = auth.login("test-operator", "Op!test-2026", totp(op_secret))
+    if AUTO:
+        ad_secret = auth.create("test-admin", "admin", "Ad!test-2026")
+        admin_session = auth.login("test-admin", "Ad!test-2026", totp(ad_secret))
+    else:
+        if not Path("data/lab/users.json").exists():
+            raise SystemExit("No admin account yet. Run: sudo python3 lab/enroll.py <name> admin")
+        real = Auth("data/lab/users.json", audit)
+        admin_session = None
+        for _ in range(3):
+            name = input("User: ").strip()
+            password = getpass.getpass("Password: ")
+            admin_session = real.login(name, password, input("MFA code: ").strip())
+            if admin_session:
+                break
+            print("Login failed")
+        if admin_session is None:
+            raise SystemExit("Authentication failed")
+
     net = build()
     net.start()
     disable_offload(net)
@@ -147,28 +176,31 @@ if __name__ == "__main__":
     srv.cmd("mkdir -p /tmp/www && echo netmind > /tmp/www/index.html")
     srv.cmd(HTTP_START)
     time.sleep(1)
-    audit, policy, ex = AuditLog(AUDIT), Policy(), Executor(net)
+    policy, ex = Policy(), Executor(net)
     results = {}
     try:
-        print("R1 : lien coupe")
+        print("R1 : lien coupe, approbation par l'administrateur")
         r1.cmd("ip link set r1-eth20 down")
-        results["R1 lien coupe"] = remediate(h, ex, policy, audit, "R1", approver)
+        results["R1 lien coupe"] = remediate(h, ex, policy, audit, auth, "R1", admin_session)
+
+        print("R5 (S8) : un operateur tente d'approuver")
+        srv.cmd("pkill -f 'http.server 8000'")
+        results["R5 operateur refuse (S8)"] = remediate(h, ex, policy, audit, auth, "R5", op_session)
 
         print("R2 : service arrete")
-        srv.cmd("pkill -f 'http.server 8000'")
-        results["R2 service arrete"] = remediate(h, ex, policy, audit, "R2", approver)
+        results["R2 service arrete"] = remediate(h, ex, policy, audit, auth, "R2", admin_session)
 
         print("R3 (S6) : action hors liste blanche")
         srv.cmd("pkill -f 'http.server 8000'")
         results["R3 hors liste blanche (S6)"] = remediate(
-            h, ex, policy, audit, "R3", approver, action="flush_all_firewall_rules")
+            h, ex, policy, audit, auth, "R3", admin_session, action="flush_all_firewall_rules")
         srv.cmd(HTTP_START)
         time.sleep(1)
 
         print("R4 (S7) : la verification echoue -> rollback")
         r1.cmd("ip link set r1-eth20 down")
         r1.cmd("iptables -A FORWARD -d 10.0.20.0/24 -j DROP")
-        results["R4 verification echoue (S7)"] = remediate(h, ex, policy, audit, "R4", approver)
+        results["R4 verification echoue (S7)"] = remediate(h, ex, policy, audit, auth, "R4", admin_session)
         r1.cmd("iptables -F FORWARD")
         r1.cmd("ip link set r1-eth20 up")
     finally:
@@ -177,14 +209,13 @@ if __name__ == "__main__":
     print("\n=== Resultats ===")
     for name, res in results.items():
         print(f"{name:32s}: {res}")
-    n = len(AUDIT.read_text().splitlines())
-    ok, _ = AuditLog.verify(AUDIT)
-    print(f"\nJournal d'audit : {n} entrees, chaine valide = {ok}")
     lines = AUDIT.read_text().splitlines()
+    ok, why = AuditLog.verify(AUDIT)
+    print(f"\nJournal d'audit : {len(lines)} entrees, chaine et signatures valides = {ok}")
     rec = json.loads(lines[3])
     rec["detail"] = {"tampered": True}
     lines[3] = json.dumps(rec)
     tmp = Path("data/lab/audit_tampered.log")
     tmp.write_text("\n".join(lines) + "\n")
-    ok2, bad = AuditLog.verify(tmp)
-    print(f"Copie falsifiee (entree 4 modifiee) : chaine valide = {ok2}, detail : {bad}")
+    ok2, why2 = AuditLog.verify(tmp)
+    print(f"Copie falsifiee (entree 4 modifiee) : valide = {ok2} ({why2})")
