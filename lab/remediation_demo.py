@@ -7,7 +7,7 @@ Chaque etape est inscrite dans un journal d'audit chaine par hachage.
 
 Usage : sudo python3 lab/remediation_demo.py [--auto]
 """
-import hashlib
+
 import json
 import sys
 import time
@@ -17,6 +17,7 @@ from mininet.log import setLogLevel
 
 from offload import disable_offload
 from scenarios import HTTP_START, http_once, ping_once
+from security import AuditLog
 from topo import build
 
 AUDIT = Path("data/lab/audit.log")
@@ -29,33 +30,6 @@ ACTION_FOR = {cause: action for action, cause in ALLOW.items()}
 COMMANDS = {"restore_link": ("r1", "ip link set r1-eth20 up"),
             "restart_service": ("srv20", HTTP_START),
             "clear_rate_limit": ("r1", "iptables -F FORWARD")}
-
-
-class AuditLog:
-    def __init__(self, path):
-        self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.prev = "0" * 64
-
-    def log(self, actor, event, detail):
-        rec = {"ts": round(time.time(), 3), "actor": actor, "event": event,
-               "detail": detail, "prev": self.prev}
-        rec["hash"] = hashlib.sha256(json.dumps(rec, sort_keys=True).encode()).hexdigest()
-        with open(self.path, "a") as f:
-            f.write(json.dumps(rec) + "\n")
-        self.prev = rec["hash"]
-
-    @staticmethod
-    def verify(path):
-        prev = "0" * 64
-        for i, line in enumerate(Path(path).read_text().splitlines(), 1):
-            rec = json.loads(line)
-            h = rec.pop("hash")
-            expected = hashlib.sha256(json.dumps(rec, sort_keys=True).encode()).hexdigest()
-            if rec["prev"] != prev or expected != h:
-                return False, i
-            prev = h
-        return True, None
 
 
 class Policy:
@@ -213,4 +187,4 @@ if __name__ == "__main__":
     tmp = Path("data/lab/audit_tampered.log")
     tmp.write_text("\n".join(lines) + "\n")
     ok2, bad = AuditLog.verify(tmp)
-    print(f"Copie falsifiee (entree 4 modifiee) : chaine valide = {ok2}, rupture a l'entree {bad}")
+    print(f"Copie falsifiee (entree 4 modifiee) : chaine valide = {ok2}, detail : {bad}")
