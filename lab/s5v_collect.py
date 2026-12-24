@@ -49,7 +49,7 @@ try:
         h = net.get(name)
         ips[name] = h.IP()
         h.cmd(f"python3 {HERE}/background.py {SRV_IP} {PORT} {total + 2} {BG_RATE} "
-              f"{int(run) * 10 + i} >/dev/null 2>&1 &")
+              f"{(1000 if mode == 'calib' else 0) + int(run) * 10 + i} >/dev/null 2>&1 &")
     if mode == "attack":
         time.sleep(PHASE_S)
         net.get(ATTACKER).cmd(
